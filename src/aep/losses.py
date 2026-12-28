@@ -1,4 +1,5 @@
-"""Term 1 ARAP tangent isometry (closed form), term 2 rank penalty mu_3, term 3 power-weighted
+"""Term 1 ARAP tangent isometry (closed form), term 2 rank penalty (squared singular
+values of J beyond the surface dimension), term 3 power-weighted
 stress, and the per-replicate stress normalizers nu_bar_r."""
 import numpy as np
 import torch
@@ -10,7 +11,11 @@ def term_iso(m, tau=TAU):
     """ARAP energy 1/2 sum_k (s_k - 1)^2 per row, s_k = singular values of [m1 m2] (B, 3, 2):
     1/2 (a + c - 2p + 2) with q = sqrt(|m1 x m2|^2 + tau) = s1 s2 and
     p = sqrt(a + c + 2q + tau) = s1 + s2 (no eigensolver, no SVD). The guard keeps the gradient
-    finite when [m1 m2] is rank-deficient or zero."""
+    finite when [m1 m2] is rank-deficient or zero. With one tangent direction, m (B, q, 1):
+    1/2 (s - 1)^2, s = sqrt(|m1|^2 + tau)."""
+    if m.shape[-1] == 1:
+        ac = (m * m).sum((-2, -1))
+        return 0.5 * (ac - 2 * torch.sqrt(ac + tau) + 1)
     m1, m2 = m[..., 0], m[..., 1]
     ac = (m1 * m1).sum(-1) + (m2 * m2).sum(-1)
     q = torch.sqrt(torch.linalg.cross(m1, m2).pow(2).sum(-1) + tau)
@@ -18,10 +23,11 @@ def term_iso(m, tau=TAU):
     return 0.5 * (ac - 2 * p + 2)
 
 
-def term_rank(C):
-    """mu_3 = smallest eigenvalue of C = J J^T (B, 3, 3) = sigma_3(J)^2 per row, from batched
-    eigvalsh (round-off negatives set to 0). Eigenvalue-only gradients need no eigen-gap division."""
-    return torch.linalg.eigvalsh(0.5 * (C + C.transpose(1, 2)))[:, 0].clamp_min(0)
+def term_rank(C, r=2):
+    """Penalty on rank(J) > r: sum of the eigenvalues of C = J J^T (B, q, q) beyond the top r,
+    = sum_{j > r} sigma_j(J)^2 per row (r = 2, q = 3: mu_3 = sigma_3^2; r = 1, q = 2: sigma_2^2),
+    from batched eigvalsh (round-off negatives set to 0). Eigenvalue-only gradients need no eigen-gap division."""
+    return torch.linalg.eigvalsh(0.5 * (C + C.transpose(1, 2)))[:, :C.shape[-1] - r].clamp_min(0).sum(1)
 
 
 def sq_pair_dists(Z):

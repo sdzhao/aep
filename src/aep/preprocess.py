@@ -101,10 +101,10 @@ def encode_replicates(replicate, n):
     return labels, codes.ravel().astype(np.int64)
 
 
-def replicate_units(X, codes, k, knn_method="auto", seed=0):
+def replicate_units(X, codes, k, knn_method="auto", seed=0, r_tan=2):
     """Preprocessing within each replicate, on its unique rows.
 
-    Returns (Xu (n_u, d), g (n,), rep_u (n_u,), idx (n_u, k), T (n_u, d, 2)): the unique rows of all
+    Returns (Xu (n_u, d), g (n,), rep_u (n_u,), idx (n_u, k), T (n_u, d, r_tan)): the unique rows of all
     replicates stacked in replicate order, the unique-row index of each cell (unique across
     replicates, so identical rows in different replicates are distinct units), the replicate of
     each unique row, the within-replicate k-NN neighborhoods (global unique-row indices) and the
@@ -122,7 +122,7 @@ def replicate_units(X, codes, k, knn_method="auto", seed=0):
         if k > len(Xu_r):
             raise ValueError(f"k = {k} exceeds the {len(Xu_r)} unique rows of replicate {r}")
         idx_r, _ = knn(Xu_r, k, knn_method, seed)
-        Ts.append(tangent_bases(Xu_r, idx_r))
+        Ts.append(tangent_bases(Xu_r, idx_r, r=r_tan))
         g[cells] = g_r.ravel() + offset
         Xus.append(Xu_r)
         reps.append(np.full(len(Xu_r), r, dtype=np.int64))

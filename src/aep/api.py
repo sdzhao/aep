@@ -17,8 +17,8 @@ log = logging.getLogger(__name__)
 def fit_aep(X_raw, replicate=None, pca=True, n_pca=None, pca_solver="auto", k=20,
             knn_method="auto", stress_power=2.0, lambda_rank=1.0, lambda_s=5.0, tau=1e-12,
             jacobian_route="auto", steps=5000, batch_size=256, lr=1e-3, seed=0, run_name=None,
-            out_dir="results"):
-    """Fit an AEP map f_theta: R^d -> R^3 to the rows of X_raw and embed them.
+            out_dir="results", surface_dim=2):
+    """Fit an AEP map f_theta: R^d -> R^(surface_dim + 1) to the rows of X_raw and embed them.
 
     Parameters
     ----------
@@ -42,7 +42,8 @@ def fit_aep(X_raw, replicate=None, pca=True, n_pca=None, pca_solver="auto", k=20
     stress_power : float, default 2.0
         p in the stress pair weights w_ij = delta_ij^-p (p = 2: relative / elastic stress).
     lambda_rank : float, default 1.0
-        Weight of the rank penalty sigma_3(J)^2, which keeps the image a 2D surface.
+        Weight of the rank penalty, which keeps the image a surface of dimension surface_dim:
+        sigma_3(J)^2 for surface_dim = 2, sigma_2(J)^2 for surface_dim = 1.
     lambda_s : float, default 5.0
         Weight of the normalized stress (distance preservation within batches).
     tau : float, default 1e-12
@@ -62,10 +63,13 @@ def fit_aep(X_raw, replicate=None, pca=True, n_pca=None, pca_solver="auto", k=20
         {out_dir}/embeddings/{run_name}.npy (Y) and {out_dir}/embeddings/{run_name}.pt (model).
     out_dir : str or Path, default "results"
         Output folder used with run_name.
+    surface_dim : {2, 1}, default 2
+        Dimension of the fitted surface. 2: a surface in R^3. 1: a curve in R^2; the isometry
+        term then uses only the top local principal direction, and the rank penalty targets rank 1.
 
     Returns
     -------
-    Y : array (n, 3)
+    Y : array (n, surface_dim + 1)
         AEP coordinates of the rows of X_raw.
     model : AEPModel
         The fitted map; model(X_new) embeds new rows (same D features), model.save(path) and
@@ -76,15 +80,17 @@ def fit_aep(X_raw, replicate=None, pca=True, n_pca=None, pca_solver="auto", k=20
     """
     if stress_power < 0:
         raise ValueError(f"stress_power must be >= 0, got {stress_power}")
+    if surface_dim not in (1, 2):
+        raise ValueError(f"surface_dim must be 1 or 2, got {surface_dim}")
     t0 = time.perf_counter()
     cfg = TrainConfig(stress_power=stress_power, lambda_rank=lambda_rank, lambda_s=lambda_s,
                       tau=tau, jacobian_route=jacobian_route, steps=steps, batch_size=batch_size,
-                      lr=lr, seed=seed)
+                      lr=lr, seed=seed, surface_dim=surface_dim)
     setup_torch(seed)
     X, transform = fit_working_space(X_raw, pca=pca, n_pca=n_pca, seed=seed, solver=pca_solver)
     labels, codes = encode_replicates(replicate, len(X))
     # preprocessing within each replicate, on its unique rows; g maps each cell to its unique row
-    Xu, g, _, _, T = replicate_units(X, codes, k, knn_method, seed)
+    Xu, g, _, _, T = replicate_units(X, codes, k, knn_method, seed, r_tan=surface_dim)
     sampler = ReplicateBatchSampler(codes, batch_size, np.random.default_rng(seed))
     nubar = mean_normalizer(Xu, g, stress_power, sampler)
     t_pre = time.perf_counter() - t0

@@ -22,7 +22,7 @@ log = logging.getLogger(__name__)
 @dataclass
 class TrainConfig:
     stress_power: float = 2.0   # p in w_ij = delta_ij^-p
-    lambda_rank: float = 1.0    # rank penalty mu_3 = sigma_3(J)^2, relative to term 1 (weight 1)
+    lambda_rank: float = 1.0    # rank penalty sum_{j > surface_dim} sigma_j(J)^2, relative to term 1 (weight 1)
     lambda_s: float = 5.0       # power-weighted stress, relative to term 1
     tau: float = TAU            # absolute guard in the closed-form term 1 and on d_ij^2
     jacobian_route: str = "auto"
@@ -32,6 +32,7 @@ class TrainConfig:
     ema_decay: float = 0.999
     log_every: int = 250
     seed: int = 0
+    surface_dim: int = 2        # r: tangent directions in term 1, target rank in term 2; output R^(r+1)
 
 
 class ReplicateBatchSampler:
@@ -66,22 +67,22 @@ def setup_torch(seed):
     torch.manual_seed(seed)
 
 
-def step_terms(net, xb, Tb, gb, p, nubar, tau, route):
+def step_terms(net, xb, Tb, gb, p, nubar, tau, route, surface_dim=2):
     """One batch: (term 1 mean, term 2 mean, term 3), all unweighted (lambda = 1).
     Tb: tangent bases of the batch's unique rows gb."""
     Y, m, C = jacobian_terms(net, xb, Tb, route)
-    return term_iso(m, tau).mean(), term_rank(C).mean(), stress(Y, xb, gb, p, nubar, tau)
+    return term_iso(m, tau).mean(), term_rank(C, surface_dim).mean(), stress(Y, xb, gb, p, nubar, tau)
 
 
 def train(X, T, g, nubar, sampler, cfg: TrainConfig, log_path=None):
-    """Fit f_theta on working-space X (n, d), with tangent bases T (n_u, d, 2) of the unique rows,
+    """Fit f_theta on working-space X (n, d), with tangent bases T (n_u, d, surface_dim) of the unique rows,
     g (n,) the unique-row index of each cell and nubar (R,) the per-replicate stress normalizers,
     drawing single-replicate batches from `sampler`. Returns (EMA net, info)."""
     n, d = X.shape
     Xt = torch.as_tensor(X, dtype=torch.float32)
     Tt = torch.as_tensor(T, dtype=torch.float32)
     gt = torch.as_tensor(g, dtype=torch.int64)
-    net = SurfaceMLP(d)
+    net = SurfaceMLP(d, out=cfg.surface_dim + 1)
     route = select_route(d, net.width, cfg.jacobian_route)
     info = {"d": d, "n": n, "threads": torch.get_num_threads(), "jacobian_route": route,
             "batch_size": int(sampler.B.max())}
@@ -106,7 +107,7 @@ def train(X, T, g, nubar, sampler, cfg: TrainConfig, log_path=None):
             b = torch.as_tensor(b)
             gb = gt[b]
             iso, rank, s = step_terms(net, Xt[b], Tt[gb], gb, cfg.stress_power, float(nubar[r]),
-                                      cfg.tau, route)
+                                      cfg.tau, route, cfg.surface_dim)
             opt.zero_grad()
             (iso + cfg.lambda_rank * rank + cfg.lambda_s * s).backward()
             opt.step()

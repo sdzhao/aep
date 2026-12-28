@@ -1,11 +1,11 @@
-"""Local tangent bases: top-2 principal directions of each centered neighborhood."""
+"""Local tangent bases: top-r (default 2) principal directions of each centered neighborhood."""
 import numpy as np
 
 ROUTES = ("auto", "gram", "cov")
 
 
-def tangent_bases(X, idx, chunk=1000, route="auto"):
-    """T (n, d, 2) float32 from neighborhoods idx (n, k).
+def tangent_bases(X, idx, chunk=1000, route="auto", r=2):
+    """T (n, d, r) float32 from neighborhoods idx (n, k).
 
     gram: eigh of the k x k Gram matrix Z Z^T, t = Z^T u / sqrt(lambda);
     cov:  eigh of the d x d matrix Z^T Z. "auto": gram iff k < d.
@@ -17,16 +17,17 @@ def tangent_bases(X, idx, chunk=1000, route="auto"):
     k = idx.shape[1]
     if route == "auto":
         route = "gram" if k < d else "cov"
-    T = np.empty((n, d, 2), dtype=np.float32)
+    top = [-1 - j for j in range(r)]                            # largest r of ascending eigenvalues
+    T = np.empty((n, d, r), dtype=np.float32)
     for s in range(0, n, chunk):
         Z = X[idx[s:s + chunk]]                                 # (b, k, d)
         Z = Z - Z.mean(1, keepdims=True)
         Zt = np.swapaxes(Z, 1, 2)
         if route == "gram":
             lam, U = np.linalg.eigh(Z @ Zt)                     # ascending
-            lam, U = lam[:, [-1, -2]], U[:, :, [-1, -2]]
+            lam, U = lam[:, top], U[:, :, top]
             T[s:s + chunk] = Zt @ U / np.sqrt(np.maximum(lam, 1e-300))[:, None, :]
         else:
             _, U = np.linalg.eigh(Zt @ Z)
-            T[s:s + chunk] = U[:, :, [-1, -2]]
+            T[s:s + chunk] = U[:, :, top]
     return T

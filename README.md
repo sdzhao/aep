@@ -3,7 +3,7 @@
 AEP fits a smooth neural map from high-dimensional data (for example, single-cell expression
 profiles) to three dimensions. The map is trained so that the embedded points lie on a
 two-dimensional **surface** in 3D. The surface keeps each point's neighborhood undistorted and also
-preserves distances between points.
+preserves distances between points. Optionally, AEP fits a **curve** in 2D instead (`surface_dim=1`).
 
 The README has two parts:
 
@@ -43,6 +43,12 @@ from any angle and read like a curved map. Three terms in the training objective
 The map is a function, not a lookup table, so it also embeds **new points** that were not used
 for training (`model(X_new)`).
 
+**Curves instead of surfaces.** With `surface_dim=1`, AEP fits a one-dimensional surface, that is, a
+curve in the plane, and returns two coordinates. The isometry term then uses only the main local
+direction at each point, and the rank penalty pushes the second singular value of the Jacobian to
+zero. The stress term is unchanged. The default, `surface_dim=2`, is the 2D surface in 3D described
+above.
+
 **Replicates.** If the data come from several samples or batches, pass their labels with
 `replicate=`. AEP then fits **one shared map** to all of them, so the replicates land on the same
 surface and can be compared directly. Neighbors, tangent planes and stress pairs are computed
@@ -64,6 +70,8 @@ model = AEPModel.load("aep_model.pt")
 ```
 
 With replicates: `Y, model, info = fit_aep(X, replicate=sample_labels)`.
+
+As a curve in 2D: `Y, model, info = fit_aep(X, surface_dim=1)`, where `Y` is `(n, 2)`.
 
 See [`notebooks/swiss_roll_tutorial.ipynb`](notebooks/swiss_roll_tutorial.ipynb) for a complete
 example. It generates a swiss roll in R^4, fits AEP and shows interactive plotly views.
@@ -89,7 +97,7 @@ worth changing are marked with ★.
 | `k` ★ | `20` | Neighborhood size (the point plus its `k − 1` nearest neighbors) used to estimate local tangent planes. Larger values give smoother, more global surfaces; smaller values follow finer structure. |
 | `knn_method` | `"auto"` | `"exact"` or `"approx"` (NN-descent). `"auto"` is exact for replicates with up to 20,000 unique rows. |
 | `stress_power` | `2.0` | Power `p` in the stress pair weights `w_ij = δ_ij^−p`. With `p = 2` (the default), errors are relative; `p = 0` gives ordinary metric stress, dominated by large distances. |
-| `lambda_rank` | `1.0` | Weight of the rank-2 penalty. Higher values flatten the image more strictly onto a surface. |
+| `lambda_rank` | `1.0` | Weight of the rank penalty (rank 2, or rank 1 with `surface_dim=1`). Higher values flatten the image more strictly onto a surface (or curve). |
 | `lambda_s` ★ | `5.0` | Weight of the stress term relative to the local-isometry term. Higher values preserve global distances more; lower values favor locally undistorted neighborhoods. |
 | `tau` | `1e-12` | Small numerical guard in the isometry term. Rarely needs changing. |
 | `jacobian_route` | `"auto"` | `"explicit"` or `"factorized"`: how Jacobians are computed. The results are identical and `"auto"` picks the faster one. |
@@ -99,18 +107,19 @@ worth changing are marked with ★.
 | `seed` | `0` | Random seed (initialization, batch sampling, randomized SVD, NN-descent). With the same seed and the same input, results are reproducible. |
 | `run_name` | `None` | If given, saves `{out_dir}/logs/{run_name}.csv` (training log), `{out_dir}/embeddings/{run_name}.npy` (coordinates) and `{out_dir}/embeddings/{run_name}.pt` (model). |
 | `out_dir` | `"results"` | Output folder used with `run_name`. |
+| `surface_dim` ★ | `2` | Dimension of the fitted surface: `2` gives a surface in 3D, `1` gives a curve in 2D. |
 
 **Returns** `(Y, model, info)`:
 
-- `Y` is an `(n, 3)` array of AEP coordinates.
+- `Y` is an `(n, 3)` array of AEP coordinates, or `(n, 2)` with `surface_dim=1`.
 - `model` is an `AEPModel`. Call it on new data (`model(X_new)`); save it with
   `model.save(path)` and restore it with `AEPModel.load(path)`.
 - `info` is a dictionary. It holds the settings used, the PCA variance retained, the replicate
   sizes, timings and the loss terms of the last batch.
 
-The network is fixed: `d → 64 → 64 → 64 → 3`, fully connected with SiLU activations. Training
-runs on the CPU. Fitting the tutorial's 10,000-point swiss roll with the defaults takes about
-20 seconds on a 16-core machine.
+The network is fixed: `d → 64 → 64 → 64 → 3` (`→ 2` with `surface_dim=1`), fully
+connected with SiLU activations. Training runs on the CPU. Fitting the tutorial's 10,000-point
+swiss roll with the defaults takes about 20 seconds on a 16-core machine.
 
 ---
 
@@ -154,7 +163,7 @@ src/aep/
   api.py          fit_aep: preprocessing -> training -> embedding (entry point)
   preprocess.py   PCA working space (PCATransform), replicate encoding, per-replicate dedup + k-NN + tangents
   knn.py          exact blockwise k-NN and approximate k-NN (pynndescent)
-  tangents.py     top-2 local principal directions (tangent bases)
+  tangents.py     top local principal directions (tangent bases; 2, or 1 with surface_dim=1)
   cotangent.py    Jacobian computation routes (explicit / factorized)
   losses.py       isometry term, rank penalty, power-weighted stress, stress normalizer
   model.py        SurfaceMLP network and AEPModel (out-of-sample embedding, save/load)

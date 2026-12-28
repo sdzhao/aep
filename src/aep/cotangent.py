@@ -1,6 +1,6 @@
 """Reverse-mode cotangent pass: f(x), tangent derivatives J T and C = J J^T.
 
-J has 3 rows, so it is propagated as 3 cotangents per cell, written as explicit tensor ops so
+J has q rows (q = 3 for a surface in R^3, 2 for a curve in R^2), so it is propagated as q cotangents per cell, written as explicit tensor ops so
 one ordinary backward pass differentiates the whole loss (no jacrev, no double backward).
 """
 import torch
@@ -40,7 +40,7 @@ def _forward(net, x):
 
 
 def cotangents(net, x):
-    """Returns (Y (B, 3), U1 (B, 3, h), W1 (h, d)) with J_i = U1_i W1.
+    """Returns (Y (B, q), U1 (B, q, h), W1 (h, d)) with J_i = U1_i W1.
 
     U_L = W_L * silu'(z_{L-1}), U_l = (U_{l+1} W_l) * silu'(z_{l-1}): one batched GEMM per layer.
     """
@@ -52,13 +52,13 @@ def cotangents(net, x):
 
 
 def jacobian(net, x):
-    """Explicit J (B, 3, d) = U1 W1 (tests and diagnostics)."""
+    """Explicit J (B, q, d) = U1 W1 (tests and diagnostics)."""
     _, U, W1 = cotangents(net, x)
     return U @ W1
 
 
 def jacobian_terms(net, x, T, route="auto"):
-    """Returns (Y (B, 3), m = J T (B, 3, 2), C = J J^T (B, 3, 3)); T (B, d, 2) tangent bases.
+    """Returns (Y (B, q), m = J T (B, q, r), C = J J^T (B, q, q)); T (B, d, r) tangent bases.
 
     explicit:   J = U1 W1, m = J T, C = J J^T.
     factorized: M = W1 W1^T (once per step), P = W1 T, m = U1 P, C = U1 M U1^T.
